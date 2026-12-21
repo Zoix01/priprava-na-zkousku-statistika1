@@ -277,3 +277,26 @@ table.quizreviewsummary th { width: 13rem; background: var(--light); }
   .navbar .primary-nav { display: none; }
   .posthoc-list .pair { min-width: 0; width: 100%; }
 }
+
+/* textová pole s formátováním (napodobení editoru v Moodlu) */
+.rte-toolbar { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--input-border); border-bottom: 0; border-radius: .5rem .5rem 0 0; background: #f8f9fa; }
+.rte-toolbar button { min-width: 2rem; height: 1.9rem; padding: 0 .45rem; font: inherit; font-size: .9rem; line-height: 1; color: var(--text); background: #fff; border: 1px solid var(--input-border); border-radius: .3rem; cursor: pointer; }
+.rte-toolbar button:hover { background: var(--light); }
+.rte-toolbar button.on { background: #dee2e6; border-color: #6a737b; }
+.rte { min-height: 6rem; padding: .45rem .75rem; line-height: 1.45; background: #fff; border: 1px solid var(--input-border); border-radius: .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rte-toolbar + .rte { border-radius: 0 0 .5rem .5rem; }
+.rte-int { min-height: 7.5rem; }
+.rte[contenteditable]:focus { outline: none; border-color: #7fb0dc; box-shadow: 0 0 0 .2rem rgba(15,108,191,.75); }
+.rte[contenteditable]:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.rte.ro { background-color: #e9ecef; color: var(--muted); min-height: 3rem; }
+.rte p, .rte div { margin: 0; }
+
+/* sebehodnocení 0–5 */
+.keypoints { margin: .25rem 0 .9rem; padding-left: 1.3rem; }
+.keypoints li { padding: .1rem 0; }
+.seb-pick { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0 .6rem; }
+.seb-pick label { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .7rem; border: 1px solid var(--input-border); border-radius: .5rem; background: #fff; cursor: pointer; }
+.seb-pick label:has(input:checked) { border-color: var(--primary); background: var(--light); font-weight: 600; }
+
+/* navigace: tlačítka H1–H4 */
+.qnbutton .n { white-space: nowrap; font-size: .8rem; }

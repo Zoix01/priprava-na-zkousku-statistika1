@@ -1,6 +1,6 @@
 /* Generálka zápočtu ze Statistiky 1: logika testu.
    Stav pokusu se ukládá do localStorage, výsledky se po odevzdání
-   (se souhlasem) anonymně posílají do Google Sheetu přes Apps Script. */
+   anonymně posílají do Google Sheetu přes Apps Script. */
 (() => {
   'use strict';
 
@@ -23,6 +23,9 @@
     ...Z.teorie.map((t) => ({ ...t, kind: t.typ, max: 2, autoMax: 2 })),
   ];
   Q.forEach((q, i) => { q.n = i + 1; });
+  // zobrazované číslo: hypotézy H1–H4, teorie 1–20
+  Q.filter((q) => q.kind === 'hyp').forEach((q, i) => { q.idx = i + 1; q.label = 'H' + (i + 1); });
+  Q.filter((q) => q.kind !== 'hyp').forEach((q, i) => { q.idx = i + 1; q.label = String(i + 1); });
   const PAGES = [
     ...Z.hypotezy.map((h, i) => ({ title: `Hypotéza ${i + 1}`, qs: [i] })),
     { title: 'Teoretická část', qs: Z.teorie.map((_, i) => Z.hypotezy.length + i) },
@@ -35,6 +38,26 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const strip = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d.textContent; };
+  // HTML z textových polí: povolená jen kurzíva, tučné, indexy a zalomení
+  const RTE_TAGS = new Set(['I', 'EM', 'B', 'STRONG', 'SUB', 'SUP', 'BR', 'DIV', 'P']);
+  function clean(html) {
+    const t = document.createElement('template');
+    t.innerHTML = String(html ?? '');
+    const walk = (node) => {
+      [...node.childNodes].forEach((c) => {
+        if (c.nodeType === 3) return;
+        if (c.nodeType !== 1) { c.remove(); return; }
+        walk(c);
+        const italic = c.tagName === 'SPAN' && /italic/.test(c.getAttribute('style') || '');
+        if (italic) { const i = document.createElement('i'); i.append(...c.childNodes); c.replaceWith(i); return; }
+        if (!RTE_TAGS.has(c.tagName)) { c.replaceWith(...c.childNodes); return; }
+        [...c.attributes].forEach((a) => c.removeAttribute(a.name));
+      });
+    };
+    walk(t.content);
+    return t.innerHTML;
+  }
+  const plain = (html) => strip(clean(html)).replace(/\u00a0/g, ' ').trim();
   const cz = (x, d = 2) => (Math.round(x * 100) / 100).toFixed(d).replace('.', ',');
   const letters = 'abcdefghij';
   const ICON_OK = '<span class="ico ok" title="Správně"><svg viewBox="0 0 512 512"><path fill="currentColor" d="M256 48a208 208 0 1 1 0 416 208 208 0 1 1 0-416zm0 464A256 256 0 1 0 256 0a256 256 0 1 0 0 512zm113-303c9.4-9.4 9.4-24.6 0-33.9s-24.6-9.4-33.9 0l-111 111-47-47c-9.4-9.4-24.6-9.4-33.9 0s-9.4 24.6 0 33.9l64 64c9.4 9.4 24.6 9.4 33.9 0L369 209z"/></svg></span>';
@@ -162,7 +185,7 @@
     let filled = 0, total = 0;
     if (q.kind === 'hyp') {
       const f = ['test', 'stat', 'df1', 'df2', 'pop', 'p', 'ef', 'apa', 'int'];
-      total = f.length; filled = f.filter((k) => String(a[k]).trim()).length;
+      total = f.length; filled = f.filter((k) => (k === 'apa' || k === 'int' ? plain(a[k]) : String(a[k]).trim())).length;
     } else if (q.kind === 'match') { total = a.sel.length; filled = a.sel.filter(Boolean).length; }
     else if (q.kind === 'multi') { total = 1; filled = a.chk.some(Boolean) ? 1 : 0; }
     else if (q.kind === 'single') { total = 1; filled = a.sel >= 0 ? 1 : 0; }
@@ -173,15 +196,14 @@
   const STATE_TEXT = { none: 'Zatím nezodpovězeno', partial: 'Neúplná odpověď', full: 'Odpověď uložena' };
 
   // sebehodnocení
-  function sebPts(q) {
-    const s = (S.seb && S.seb[q.id]) || { apa: [], int: [] };
-    return { apa: s.apa.filter(Boolean).length, int: s.int.filter(Boolean).length };
-  }
+  // sebehodnocení: 0–5 bodů za zápis podle APA a interpretaci dohromady (null = zatím nevyplněno)
+  const sebVal = (q) => (S.seb && typeof S.seb[q.id] === 'number' ? S.seb[q.id] : null);
+  const sebPts = (q) => sebVal(q) ?? 0;
   function totals() {
     let praxe = 0, teorie = 0, seb = 0;
     Q.forEach((q) => {
       const g = grade(q);
-      if (q.kind === 'hyp') { praxe += g; const s = sebPts(q); seb += s.apa + s.int; } else teorie += g;
+      if (q.kind === 'hyp') { praxe += g; seb += sebPts(q); } else teorie += g;
     });
     return { praxe, teorie, auto: praxe + teorie, seb, celkem: praxe + teorie + seb };
   }
@@ -194,11 +216,11 @@
   function save() { if (S) localStorage.setItem(LS_KEY, JSON.stringify(S)); }
   const TEST_MODE = params.has('test');
 
-  function startAttempt(consent) {
+  function startAttempt() {
     const limitMin = TEST_MODE && params.get('limit') ? Number(params.get('limit')) : Z.limitMin;
     S = {
       id: newId(), start: Date.now(), limitMs: limitMin * 60000, end: null, finished: false, auto: false,
-      ans: {}, flags: {}, page: 0, view: 'attempt', consent: !!consent, test: TEST_MODE,
+      ans: {}, flags: {}, page: 0, view: 'attempt', consent: true, test: TEST_MODE,
       seb: {}, outbox: [], sent: {},
     };
     save();
@@ -240,7 +262,7 @@
         [`${id}_p_op`]: a.pop, [`${id}_p`]: a.p, [`${id}_p_b`]: g.pts.p,
         [`${id}_ef`]: a.ef, [`${id}_ef_b`]: q.klic.posthoc ? '' : g.pts.ef,
         [`${id}_posthoc`]: a.test === 'Welchova ANOVA' ? hypRaw(a) : '', [`${id}_posthoc_b`]: q.klic.posthoc ? r2(g.pts.ph) : '',
-        [`${id}_apa_znaku`]: a.apa.trim().length, [`${id}_int_znaku`]: a.int.trim().length,
+        [`${id}_apa_znaku`]: plain(a.apa).length, [`${id}_int_znaku`]: plain(a.int).length,
       });
     });
     Z.teorie.forEach((tq) => {
@@ -254,10 +276,10 @@
   function payloadSeb() {
     const t = totals();
     const p = { typ: 'sebehodnoceni', id: S.id, body_seb: t.seb, body_celkem: r2(t.celkem) };
+    // sloupec hN_b_apa nese celé sebehodnocení 0–5 (APA + interpretace), hN_b_int se už nepoužívá
     Z.hypotezy.forEach((h) => {
-      const s = sebPts(Q.find((x) => x.id === h.id));
-      p[`${h.id}_b_apa`] = s.apa;
-      p[`${h.id}_b_int`] = s.int;
+      const v = sebVal(Q.find((x) => x.id === h.id));
+      p[`${h.id}_b_apa`] = v ?? '';
     });
     return p;
   }
@@ -343,16 +365,12 @@
       </div>
       <div class="quizinfo">
         <p>Časový limit: ${Z.limitMin / 60 >= 1 ? '1 hodina 30 minut' : Z.limitMin + ' minut'}</p>
-        <p>Metoda známkování: poslední pokus</p>
       </div>
-      <label class="consent"><input type="checkbox" id="consent" checked>
-        <span><b>Po odevzdání anonymně odeslat výsledky.</b> Odešlou se jen body za jednotlivé otázky, vyplněná čísla a zvolené testy, sebehodnocení a doba vypracování. Žádné jméno, e-mail ani texty zápisů podle APA. Výsledky pomůžou vybrat témata na poslední hodinu. Odeslání je dobrovolné.</span></label>
       ${TEST_MODE ? '<div class="alert alert-warning">Testovací režim: řádek v tabulce bude mít ve sloupci <b>test</b> hodnotu 1.' + (params.get('limit') ? ` Časový limit je zkrácený na ${esc(params.get('limit'))} min.` : '') + '</div>' : ''}
       <div class="btn-row center"><button class="btn btn-primary" id="btn-start">Začít pokus</button></div>`;
     $('#btn-start').onclick = () => {
-      const consent = $('#consent').checked;
       openModal('Začít pokus', `<p><b>Časový limit</b></p><p>Test má časový limit ${Z.limitMin} minut. Čas začne běžet od chvíle, kdy začnete pokus, a musíte test odeslat před jeho vypršením. Opravdu chcete začít?</p>`,
-        [{ text: 'Začít pokus', cls: 'btn-primary', fn: () => { closeModal(); startAttempt(consent); } }, { text: 'Zrušit', cls: 'btn-secondary', fn: closeModal }]);
+        [{ text: 'Začít pokus', cls: 'btn-primary', fn: () => { closeModal(); startAttempt(); } }, { text: 'Zrušit', cls: 'btn-secondary', fn: closeModal }]);
     };
   }
 
@@ -373,7 +391,7 @@
         if (mode === 'attempt' && PAGES[S.page].qs.includes(q.n - 1)) cls.push('thispage');
       }
       if (S.flags[q.n]) cls.push('flagged');
-      return `<button class="${cls.join(' ')}" data-goto="${q.n}" title="Otázka ${q.n}"><span class="n">${q.n}</span><span class="tl"></span></button>`;
+      return `<button class="${cls.join(' ')}" data-goto="${q.n}" title="${q.kind === 'hyp' ? 'Hypotéza' : 'Otázka'} ${q.idx}"><span class="n">${q.label}</span><span class="tl"></span></button>`;
     };
     const hyps = Q.filter((q) => q.kind === 'hyp').map(btn).join('');
     const teo = Q.filter((q) => q.kind !== 'hyp').map(btn).join('');
@@ -419,9 +437,9 @@
     let state, grade_;
     if (mode === 'review') {
       if (q.kind === 'hyp') {
-        const g = gradeHyp(q, ans(q)).total, s = sebPts(q);
+        const g = gradeHyp(q, ans(q)).total;
         state = `Automaticky ${cz(g)} z ${cz(q.autoMax)}`;
-        grade_ = `<span id="grade-${q.id}">Získáno ${cz(g + s.apa + s.int)} bodů z ${cz(q.max)}</span><div class="small muted">(vč. sebehodnocení)</div>`;
+        grade_ = `<span id="grade-${q.id}">Získáno ${cz(g + sebPts(q))} bodů z ${cz(q.max)}</span><div class="small muted">(vč. sebehodnocení)</div>`;
       } else {
         const st = answerState(q), g = grade(q);
         state = st === 'none' ? 'Nezodpovězeno' : g >= q.max - 1e-9 ? 'Správně' : g <= 1e-9 ? 'Nesprávně' : 'Částečně správně';
@@ -432,7 +450,7 @@
       grade_ = `Max. počet bodů: ${cz(q.max)}`;
     }
     const flag = mode === 'review' ? '' : `<button class="flag ${S.flags[q.n] ? 'on' : ''}" data-flag="${q.n}">${S.flags[q.n] ? '⚑ Odebrat označení' : '⚐ Označit otázku'}</button>`;
-    return `<div class="info"><h3 class="no">Otázka <span class="qno">${q.n}</span></h3><div class="state">${state}</div><div class="grade">${grade_}</div>${flag}</div>`;
+    return `<div class="info"><h3 class="no">${q.kind === 'hyp' ? 'Hypotéza' : 'Otázka'} <span class="qno">${q.idx}</span></h3><div class="state">${state}</div><div class="grade">${grade_}</div>${flag}</div>`;
   }
 
   function description(html) {
@@ -475,8 +493,8 @@
           <li class="posthoc" id="ph-${q.id}" ${showPh ? '' : 'hidden'}>Post hoc test (Games-Howell): vyplňte <i>p</i> pro každou dvojici skupin.
             <ul class="posthoc-list">${ph}</ul></li>
         </ul>
-        <div class="textfield"><label for="apa-${q.id}">Zápis podle APA</label><textarea id="apa-${q.id}" ${d('apa')} rows="4" ${rev ? 'readonly' : ''} placeholder="${rev ? '' : 'Zápis výsledku podle APA (včetně popisu dat)'}">${esc(a.apa)}</textarea></div>
-        <div class="textfield"><label for="int-${q.id}">Interpretace</label><textarea id="int-${q.id}" ${d('int')} rows="5" ${rev ? 'readonly' : ''} placeholder="${rev ? '' : 'Co výsledek znamená vlastními slovy'}">${esc(a.int)}</textarea></div>
+        ${editor(q, 'apa', 'Zápis podle APA', 'Zápis výsledku podle APA (včetně popisu dat)', rev)}
+        ${editor(q, 'int', 'Interpretace', 'Co výsledek znamená vlastními slovy', rev)}
       </div>`;
     if (rev) {
       const pt = g.pts;
@@ -492,19 +510,33 @@
     return html;
   }
 
+  function editor(q, field, label, placeholder, rev) {
+    const id = `${field}-${q.id}`;
+    const bar = rev ? '' : `<div class="rte-toolbar" data-for="${id}" role="toolbar" aria-label="Formátování">
+        <button type="button" data-cmd="italic" title="Kurzíva (Ctrl+I)"><i>I</i></button>
+        <button type="button" data-ins="χ²" title="Vložit χ²">χ²</button>
+        <button type="button" data-ins="[" title="Vložit [">[</button>
+        <button type="button" data-ins="]" title="Vložit ]">]</button>
+      </div>`;
+    return `<div class="textfield"><label id="lab-${id}">${label}</label>${bar}
+      <div class="rte${rev ? ' ro' : ''} rte-${field}" id="${id}" role="textbox" aria-multiline="true" aria-labelledby="lab-${id}"
+        ${rev ? '' : `contenteditable="true" spellcheck="true" data-q="${q.id}" data-f="${field}" data-placeholder="${esc(placeholder)}"`}>${clean(ans(q)[field])}</div></div>`;
+  }
+
   function renderSelfAssess(q) {
-    const s = (S.seb[q.id] ||= { apa: q.kontrolaApa.map(() => false), int: q.kontrolaInt.map(() => false) });
-    const li = (arr, part) => arr.map((t, i) => `<li><input type="checkbox" id="seb-${q.id}-${part}-${i}" data-seb="${q.id}" data-part="${part}" data-i="${i}" ${s[part][i] ? 'checked' : ''}><label for="seb-${q.id}-${part}-${i}">${t} <span class="pts">(1 b)</span></label></li>`).join('');
-    const sp = sebPts(q);
+    const v = sebVal(q);
+    const li = (arr) => arr.map((t) => `<li>${t}</li>`).join('');
+    const pick = [0, 1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="seb-${q.id}" value="${n}" data-seb="${q.id}" ${v === n ? 'checked' : ''}> ${n}</label>`).join('');
     return `<div class="solution">
       <h4>Vzorová odpověď</h4>
       <div><b>Zápis podle APA</b></div><div class="model">${q.vzorApa}</div>
       <div><b>Interpretace</b></div><div class="model">${q.vzorInt}</div>
+      <div><b>V zápisu podle APA by nemělo chybět</b></div><ul class="keypoints">${li(q.kontrolaApa)}</ul>
+      <div><b>Interpretace by měla říct</b></div><ul class="keypoints">${li(q.kontrolaInt)}</ul>
       <h4>Sebehodnocení</h4>
-      <p class="small">Porovnejte svůj zápis a interpretaci se vzorem a zaškrtněte, co máte splněné. Body se přičtou k výsledku.</p>
-      <div><b>Zápis podle APA (3 b)</b></div><ul class="checklist">${li(q.kontrolaApa, 'apa')}</ul>
-      <div><b>Interpretace (2 b)</b></div><ul class="checklist">${li(q.kontrolaInt, 'int')}</ul>
-      <p class="self-total" id="selftotal-${q.id}">Sebehodnocení: ${sp.apa + sp.int} z 5 bodů</p>
+      <p class="small">Porovnejte svůj zápis a interpretaci se vzorem a dejte si 0 až 5 bodů podle toho, jak blízko vzoru jste. Body se přičtou k výsledku.</p>
+      <div class="seb-pick" role="radiogroup" aria-label="Sebehodnocení v bodech">${pick}</div>
+      <p class="self-total" id="selftotal-${q.id}">Sebehodnocení: ${v ?? '–'} z 5 bodů</p>
     </div>`;
   }
 
@@ -595,7 +627,8 @@
       const q = Q.find((x) => x.id === el.dataset.q);
       const a = ans(q);
       let val;
-      if (el.type === 'checkbox') val = el.checked;
+      if (el.isContentEditable) val = clean(el.innerHTML);
+      else if (el.type === 'checkbox') val = el.checked;
       else if (el.type === 'radio') val = Number(el.value);
       else val = el.value;
       setPath(a, el.dataset.f, val);
@@ -613,6 +646,27 @@
     };
     r.oninput = handler;
     r.onchange = handler;
+    // vkládání: jen čistý text
+    r.onpaste = (e) => {
+      if (!e.target.closest || !e.target.closest('.rte[contenteditable]')) return;
+      e.preventDefault();
+      document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+    };
+    // panel nástrojů editoru (mousedown, aby editor nepřišel o kurzor)
+    r.onmousedown = (e) => {
+      const b = e.target.closest('.rte-toolbar button');
+      if (!b) return;
+      e.preventDefault();
+      const ed = document.getElementById(b.parentElement.dataset.for);
+      if (document.activeElement !== ed) {
+        ed.focus();
+        const rg = document.createRange(); rg.selectNodeContents(ed); rg.collapse(false);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+      }
+      if (b.dataset.cmd) document.execCommand(b.dataset.cmd, false, null);
+      else document.execCommand('insertText', false, b.dataset.ins);
+      syncToolbar();
+    };
     r.onclick = (e) => {
       const fb = e.target.closest('[data-flag]');
       if (!fb) return;
@@ -638,7 +692,7 @@
   // ------------------------------------------------------------ přehled pokusu
   function renderSummary() {
     renderDrawer('summary');
-    const rows = Q.map((q) => `<tr><td><a href="#" data-goto="${q.n}">${q.n}${S.flags[q.n] ? ' ⚑' : ''}</a></td><td>${q.kind === 'hyp' ? 'Hypotéza ' + q.n : 'Teorie'}</td><td>${STATE_TEXT[answerState(q)]}</td></tr>`).join('');
+    const rows = Q.map((q) => `<tr><td><a href="#" data-goto="${q.n}">${q.label}${S.flags[q.n] ? ' ⚑' : ''}</a></td><td>${q.kind === 'hyp' ? 'Hypotéza ' + q.idx : 'Teorie'}</td><td>${STATE_TEXT[answerState(q)]}</td></tr>`).join('');
     const left = S.start + S.limitMs - Date.now();
     root().innerHTML = `${header('Přehled pokusu')}
       <h2 style="font-size:1.4rem">Přehled pokusu</h2>
@@ -666,13 +720,14 @@
         ? `Odeslání se nepovedlo (jste offline?). <button class="btn btn-link" id="btn-resend">Zkusit znovu</button>`
         : 'Odesílám…';
     }
-    if (S.sent.odevzdani) return `Výsledky byly anonymně odeslány ✓${S.sent.sebehodnoceni ? ' (včetně sebehodnocení)' : ''}`;
     return '';
   }
   function updateSendStatus() {
     const el = $('#send-status');
     if (!el) return;
     el.innerHTML = sendStatusHtml();
+    const row = $('#send-row');
+    if (row) row.hidden = !el.innerHTML;
     const a = $('#btn-send-anyway');
     if (a) a.onclick = () => { S.consent = true; S.outbox = [payloadSubmit(), payloadSeb()]; save(); updateSendStatus(); flush(); };
     const r = $('#btn-resend');
@@ -691,11 +746,11 @@
         <tr><th>Dokončeno</th><td>${fmtDate(S.end)}</td></tr>
         <tr><th>Doba trvání</th><td>${fmtDur(S.end - S.start)}</td></tr>
         <tr><th>Body (automaticky)</th><td>${cz(t.auto)}/${cz(AUTO_MAX)} <span class="muted small">(praxe ${cz(t.praxe)}/40,00, teorie ${cz(t.teorie)}/40,00)</span></td></tr>
-        <tr><th>Sebehodnocení APA</th><td id="sum-seb">${t.seb}/${SEB_MAX}</td></tr>
+        <tr><th>Sebehodnocení</th><td id="sum-seb">${t.seb}/${SEB_MAX}</td></tr>
         <tr><th>Celkem</th><td id="sum-total"><b>${cz(t.celkem)}</b> z 100,00 ${pass ? '· na zápočet (70 b) by to stačilo' : `· na zápočet chybí ${cz(Z.kZapoctu - t.celkem)} b`}</td></tr>
-        <tr><th>Výsledky</th><td id="send-status"></td></tr>
+        <tr id="send-row" hidden><th>Výsledky</th><td id="send-status"></td></tr>
       </tbody></table>
-      <div class="alert alert-info">U každé hypotézy si podle vzorové odpovědi ohodnoťte zápis podle APA a interpretaci (zaškrtávací seznam pod otázkou). Body se hned přičtou${S.consent ? ' a sebehodnocení se anonymně odešle' : ''}.</div>
+      <div class="alert alert-info">U každé hypotézy porovnejte svůj zápis podle APA a interpretaci se vzorovou odpovědí a dejte si 0 až 5 bodů (pod otázkou). Body se hned přičtou.</div>
       ${video}
       ${Q.map((q) => renderQ(q, 'review')).join('')}
       <div class="btn-row center"><button class="btn btn-secondary" id="btn-new2">Začít nový pokus</button></div>`;
@@ -705,11 +760,10 @@
       const el = e.target;
       if (!el.dataset.seb) return;
       const q = Q.find((x) => x.id === el.dataset.seb);
-      S.seb[q.id][el.dataset.part][Number(el.dataset.i)] = el.checked;
+      S.seb[q.id] = Number(el.value);
       save();
-      const sp = sebPts(q);
-      $('#selftotal-' + q.id).textContent = `Sebehodnocení: ${sp.apa + sp.int} z 5 bodů`;
-      $('#grade-' + q.id).textContent = `Získáno ${cz(gradeHyp(q, ans(q)).total + sp.apa + sp.int)} bodů z ${cz(q.max)}`;
+      $('#selftotal-' + q.id).textContent = `Sebehodnocení: ${sebPts(q)} z 5 bodů`;
+      $('#grade-' + q.id).textContent = `Získáno ${cz(gradeHyp(q, ans(q)).total + sebPts(q))} bodů z ${cz(q.max)}`;
       const tt = totals();
       $('#sum-seb').textContent = `${tt.seb}/${SEB_MAX}`;
       $('#sum-total').innerHTML = `<b>${cz(tt.celkem)}</b> z 100,00 ${tt.celkem >= Z.kZapoctu ? '· na zápočet (70 b) by to stačilo' : `· na zápočet chybí ${cz(Z.kZapoctu - tt.celkem)} b`}`;
@@ -718,6 +772,15 @@
     root().oninput = null;
     root().onclick = null;
   }
+
+  // zvýraznění tlačítka kurzívy podle místa kurzoru
+  function syncToolbar() {
+    const a = document.activeElement;
+    document.querySelectorAll('.rte-toolbar [data-cmd="italic"]').forEach((b) => {
+      b.classList.toggle('on', !!a && a.id === b.parentElement.dataset.for && document.queryCommandState('italic'));
+    });
+  }
+  document.addEventListener('selectionchange', syncToolbar);
 
   // ------------------------------------------------------------ modální okno
   function openModal(title, body, buttons) {
