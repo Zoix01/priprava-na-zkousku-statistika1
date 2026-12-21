@@ -84,11 +84,11 @@
   const link = (url, text) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : `${text} <span class="missing">(odkaz zatím chybí)</span>`);
 
   // ------------------------------------------------------------ čísla a hodnocení
-  const DASH = /^[-–—−‐]$/;
+  const DASH = /^[-–—−‐]+$/;
   function parseNum(raw) {
     let s = String(raw ?? '').trim().replace(/\s+/g, '');
     if (!s) return NaN;
-    s = s.replace(/^[pP]?[<=]/, '');
+    s = s.replace(/^[pP]?[<=]/, '').replace(/^\+/, '');
     s = s.replace(/^[–—−‐]/, '-').replace(',', '.');
     if (/^-?\.\d/.test(s)) s = s.replace('.', '0.');
     if (!/^-?\d+(\.\d+)?$/.test(s)) return NaN;
@@ -101,6 +101,14 @@
     const a = absOk ? Math.abs(x) : x;
     const b = absOk ? Math.abs(key) : key;
     return Math.abs(a - b) <= tol + 1e-9;
+  }
+  // p: tři desetinná místa s tolerancí .001, nebo správně zaokrouhlená dvě;
+  // u „< .001“ nejde nula (.000 by jinak prošlo)
+  function pOk(raw, key, op) {
+    const x = parseNum(raw);
+    if (Number.isNaN(x)) return false;
+    if (op === '<') return x > 0 && x <= key + 0.001 + 1e-9;
+    return Math.abs(x - key) <= 0.001 + 1e-9 || Math.abs(x - Math.round(key * 100) / 100) <= 1e-9;
   }
   // pole s klíčem: buď '-', nebo {v}
   function fieldOk(raw, key, tol = 0.01) {
@@ -131,7 +139,7 @@
     r.f.df1 = fieldOk(a.df1, k.df1);
     r.f.df2 = fieldOk(a.df2, k.df2);
     r.f.pop = a.pop === k.p.op;
-    r.f.p = numOk(a.p, k.p.v, 0.001, false);
+    r.f.p = pOk(a.p, k.p.v, k.p.op);
     r.f.ef = fieldOk(a.ef, k.ef);
     r.pts.test = r.f.test ? 2 : 0;
     r.pts.stat = r.f.stat ? 2 : 0;
@@ -141,7 +149,7 @@
       r.pts.ef = 0;
       r.f.ph = k.posthoc.map((pk, i) => {
         const pa = a.ph[i] || {};
-        return pa.op === pk.op && numOk(pa.v, pk.v, 0.001, false);
+        return pa.op === pk.op && pOk(pa.v, pk.v, pk.op);
       });
       r.pts.ph = (r.f.ph.filter(Boolean).length * 2) / k.posthoc.length;
     } else {
@@ -173,7 +181,7 @@
       return { per: [ok], pts: ok ? 2 : 0 };
     }
     if (q.kind === 'numeric') {
-      const per = q.casti.map((c, i) => numOk(a.v[i], c.v, c.tol, false));
+      const per = q.casti.map((c, i) => (c.p ? pOk(a.v[i], c.v, '=') : numOk(a.v[i], c.v, c.tol, false)));
       return { per, pts: (per.filter(Boolean).length * 2) / per.length };
     }
     return { per: [], pts: 0 };
@@ -558,7 +566,7 @@
       body = `<table class="match"><tbody>${rows}</tbody></table>`;
       right = 'Správná odpověď je: ' + q.polozky.map((p) => `${p.t} → ${esc(p.ok)}`).join(', ');
     } else if (q.kind === 'multi') {
-      const opts = q.moznosti.map((m, i) => `<div class="opt"><input type="checkbox" id="${q.id}-o${i}" ${d('chk.' + i)} ${a.chk[i] ? 'checked' : ''} ${dis}><span class="letter">${letters[i]}.</span><label for="${q.id}-o${i}">${m.t} ${rev && a.chk[i] ? icon(m.ok) : ''}</label></div>`).join('');
+      const opts = q.moznosti.map((m, i) => `<div class="opt"><input type="checkbox" id="${q.id}-o${i}" ${d('chk.' + i)} ${a.chk[i] ? 'checked' : ''} ${dis}><span class="letter">${letters[i]}.</span><label for="${q.id}-o${i}">${m.t} ${rev && a.chk[i] ? icon(m.ok) + (m.fb ? `<span class="specificfeedback">${m.fb}</span>` : '') : ''}</label></div>`).join('');
       body = `<div class="prompt">Vyberte jednu nebo více možností:</div><div class="answer">${opts}</div>`;
       const good = q.moznosti.filter((m) => m.ok).map((m) => m.t);
       right = (good.length > 1 ? 'Správné odpovědi jsou: ' : 'Správná odpověď je: ') + good.join(', ');
@@ -569,7 +577,7 @@
     } else if (q.kind === 'numeric') {
       const parts = q.casti.map((c, i) => `<div class="part"><div>${c.t}</div><span class="line">Odpověď: <input type="text" class="num" ${d('v.' + i)} value="${esc(a.v[i])}" ${dis}> ${rev ? icon(g.per[i]) : ''}</span></div>`).join('');
       body = `<div class="numparts">${parts}</div>`;
-      right = 'Správná odpověď je: ' + q.casti.map((c) => `${strip(c.t).split(')')[0]}) ${String(c.v.toFixed(c.tol ? 2 : 0))}`).join(', ');
+      right = 'Správná odpověď je: ' + q.casti.map((c) => `${strip(c.t).split(')')[0]}) ${c.p ? String(c.v.toFixed(3)).replace(/^0/, '') : String(c.v.toFixed(c.tol ? 2 : 0))}`).join(', ');
     }
 
     let html = `<div class="que ${q.kind}" id="q${q.n}">${infoBox(q, mode)}<div class="content">
