@@ -88,7 +88,7 @@
   function parseNum(raw) {
     let s = String(raw ?? '').trim().replace(/\s+/g, '');
     if (!s) return NaN;
-    s = s.replace(/^[pP]?[<=]/, '').replace(/^\+/, '');
+    s = s.replace(/^[pP]?[<=]/, '').replace(/^\+/, '').replace(/%$/, '');
     s = s.replace(/^[–—−‐]/, '-').replace(',', '.');
     if (/^-?\.\d/.test(s)) s = s.replace('.', '0.');
     if (!/^-?\d+(\.\d+)?$/.test(s)) return NaN;
@@ -103,11 +103,12 @@
     return Math.abs(a - b) <= tol + 1e-9;
   }
   // p: tři desetinná místa s tolerancí .001, nebo správně zaokrouhlená dvě;
-  // u „< .001“ nejde nula (.000 by jinak prošlo)
+  // nula nikdy (p = .00 ani < .000 není správný zápis; .002 by se jinak
+  // zaokrouhlením na dvě místa uznalo jako .00)
   function pOk(raw, key, op) {
     const x = parseNum(raw);
-    if (Number.isNaN(x)) return false;
-    if (op === '<') return x > 0 && x <= key + 0.001 + 1e-9;
+    if (Number.isNaN(x) || x <= 0) return false;
+    if (op === '<') return x <= key + 0.001 + 1e-9;
     return Math.abs(x - key) <= 0.001 + 1e-9 || Math.abs(x - Math.round(key * 100) / 100) <= 1e-9;
   }
   // pole s klíčem: buď '-', nebo {v}
