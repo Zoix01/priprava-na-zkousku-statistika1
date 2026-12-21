@@ -216,6 +216,10 @@
     });
     return { praxe, teorie, auto: praxe + teorie, seb, celkem: praxe + teorie + seb };
   }
+  // Do tabulky se posílají jen pokusy, kde je aspoň částečně zodpovězená aspoň polovina otázek:
+  // rozdělané a opuštěné pokusy by kazily souhrnné statistiky.
+  const MIN_PODIL = 0.5;
+  const enoughForStats = () => Q.filter((q) => answerState(q) !== 'none').length >= MIN_PODIL * Q.length;
 
   // ------------------------------------------------------------ stav
   let S = null;
@@ -324,7 +328,7 @@
   }
   let sebTimer = null;
   function queueSebSoon() {
-    if (!S.consent) return;
+    if (!S.consent || S.malo) return;
     clearTimeout(sebTimer);
     sebTimer = setTimeout(() => queue(payloadSeb()), 2500);
   }
@@ -336,7 +340,8 @@
     S.finished = true;
     S.auto = !!auto;
     S.view = 'review';
-    if (S.consent) S.outbox = [payloadSubmit()];
+    S.malo = !enoughForStats();
+    if (S.consent && !S.malo) S.outbox = [payloadSubmit()];
     save();
     closeModal();
     render();
@@ -715,13 +720,14 @@
     $('#btn-back').onclick = () => { S.view = 'attempt'; save(); render(); window.scrollTo(0, 0); };
     $('#btn-submit').onclick = () => {
       const nezod = Q.filter((q) => answerState(q) !== 'full').length;
-      openModal('Odeslat vše a ukončit', `<p>Jakmile pokus odešlete, nebudete už moci měnit své odpovědi.</p>${nezod ? `<p class="muted">Otázky bez úplné odpovědi: ${nezod}</p>` : ''}`,
+      openModal('Odeslat vše a ukončit', `<p>Jakmile pokus odešlete, nebudete už moci měnit své odpovědi.</p>${nezod ? `<p class="muted">Otázky bez úplné odpovědi: ${nezod}</p>` : ''}${enoughForStats() ? '' : '<p class="muted">Máte zodpovězenou méně než polovinu otázek, takže se tento pokus nezapočítá do souhrnných statistik. Výsledek a vysvětlení uvidíte i tak.</p>'}`,
         [{ text: 'Odeslat vše a ukončit', cls: 'btn-primary', fn: () => finish(false) }, { text: 'Zrušit', cls: 'btn-secondary', fn: closeModal }]);
     };
   }
 
   // ------------------------------------------------------------ prohlídka pokusu
   function sendStatusHtml() {
+    if (S.malo) return '<span class="muted">Do souhrnných statistik se neodeslalo: zodpovězená byla méně než polovina otázek.</span>';
     if (!S.consent) return `Neodesílá se (souhlas nebyl dán). <button class="btn btn-link" id="btn-send-anyway">Přesto anonymně odeslat</button>`;
     if (!CFG.ENDPOINT) return '<span class="muted">Adresa pro odesílání zatím není nastavená, výsledky se neodeslaly.</span>';
     if (S.outbox && S.outbox.length) {
